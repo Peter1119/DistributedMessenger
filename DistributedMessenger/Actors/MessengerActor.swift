@@ -1,0 +1,192 @@
+//
+//  MessengerActor.swift
+//  DistributedMessenger
+//
+//  Created by 홍석현 on 9/26/25.
+//
+
+import Foundation
+import MultipeerConnectivity
+import UIKit
+
+// 단순한 Actor - 네트워크 관리는 별도 클래스에서
+actor MessengerActor {
+    private var messageStream: AsyncStream<MessageModel>.Continuation?
+    private var networkManager: NetworkManager?
+
+    func startListening() -> AsyncStream<MessageModel> {
+        return AsyncStream { continuation in
+            self.messageStream = continuation
+
+            // NetworkManager 생성은 메인 스레드에서
+            Task { @MainActor in
+                let networkManager = NetworkManager { message in
+                    Task {
+                        await self.onMessageReceived(message)
+                    }
+                }
+                await self.setNetworkManager(networkManager)
+            }
+        }
+    }
+
+    func setNetworkManager(_ manager: NetworkManager) {
+        self.networkManager = manager
+    }
+
+    func sendMessage(_ text: String) async {
+        print("🤖 Actor: sendMessage 호췜됨 - \(text)")
+
+        // 실제 네트워크 전송
+        await networkManager?.sendMessage(text)
+    }
+
+    private func onMessageReceived(_ message: MessageModel) {
+        messageStream?.yield(message)
+    }
+}
+
+// 메인 스레드에서 동작하는 네트워크 매니저
+@MainActor
+class NetworkManager: NSObject, ObservableObject {
+    private let session: MCSession
+    private let advertiser: MCNearbyServiceAdvertiser
+    private let browser: MCNearbyServiceBrowser
+    private let onMessageReceived: (MessageModel) -> Void
+
+    init(onMessageReceived: @escaping (MessageModel) -> Void) {
+        let peerID = MCPeerID(displayName: UIDevice.current.name)
+        self.session = MCSession(peer: peerID, securityIdentity: nil, encryptionPreference: .none)
+        self.advertiser = MCNearbyServiceAdvertiser(peer: peerID, discoveryInfo: nil, serviceType: "dmessenger")
+        self.browser = MCNearbyServiceBrowser(peer: peerID, serviceType: "dmessenger")
+        self.onMessageReceived = onMessageReceived
+
+        super.init()
+
+        print("🌍 NetworkManager 초기화 - 내 ID: \(peerID.displayName)")
+
+        session.delegate = self
+        advertiser.delegate = self
+        browser.delegate = self
+
+        print("📡 Advertising 시작...")
+        advertiser.startAdvertisingPeer()
+
+        print("🔍 Browsing 시작...")
+        browser.startBrowsingForPeers()
+    }
+
+    func sendMessage(_ text: String) {
+        print("📤 실제 네트워크 전송 시도: \(text)")
+        print("👥 연결된 기기 수: \(session.connectedPeers.count)")
+
+        for peer in session.connectedPeers {
+            print("👤 연결된 기기: \(peer.displayName)")
+        }
+
+        guard !session.connectedPeers.isEmpty else {
+            print("⚠️ 연결된 기기가 없어서 전송 실패")
+            return
+        }
+
+        let message = MessageModel(sender: "나", text: text)
+        if let data = try? JSONEncoder().encode(message) {
+            do {
+                try session.send(data, toPeers: session.connectedPeers, with: .reliable)
+                print("✅ 네트워크 메시지 전송 성공")
+            } catch {
+                print("❌ 네트워크 메시지 전송 실패: \(error)")
+            }
+        }
+    }
+}
+
+extension NetworkManager: MCSessionDelegate {
+    nonisolated func session(
+        _ session: MCSession,
+        peer peerID: MCPeerID,
+        didChange state: MCSessionState
+    ) {
+        let stateText = switch state {
+        case .notConnected: "🔴 연결 안됨"
+        case .connecting: "🟡 연결 중"
+        case .connected: "🟢 연결됨"
+        @unknown default: "❓ 알 수 없음"
+        }
+        print("👥 \(peerID.displayName) 상태 변경: \(stateText)")
+    }
+
+    nonisolated func session(
+        _ session: MCSession,
+        didReceive data: Data,
+        fromPeer peerID: MCPeerID
+    ) {
+        print("📩 \(peerID.displayName)에서 데이터 수신: \(data.count) bytes")
+        if let message = try? JSONDecoder().decode(MessageModel.self, from: data) {
+            print("💬 메시지 디코딩 성공: \(message)")
+            Task { @MainActor in
+                self.onMessageReceived(message)
+            }
+        } else {
+            print("❌ 메시지 디코딩 실패")
+        }
+    }
+
+    nonisolated func session(
+        _ session: MCSession,
+        didReceive stream: InputStream,
+        withName streamName: String,
+        fromPeer peerID: MCPeerID
+    ) {}
+
+    nonisolated func session(
+        _ session: MCSession,
+        didStartReceivingResourceWithName resourceName: String,
+        fromPeer peerID: MCPeerID,
+        with progress: Progress
+    ) {}
+
+    nonisolated func session(
+        _ session: MCSession,
+        didFinishReceivingResourceWithName resourceName: String,
+        fromPeer peerID: MCPeerID,
+        at localURL: URL?,
+        withError error: Error?
+    ) {}
+}
+
+extension NetworkManager: MCNearbyServiceAdvertiserDelegate {
+    nonisolated func advertiser(
+        _ advertiser: MCNearbyServiceAdvertiser,
+        didReceiveInvitationFromPeer peerID: MCPeerID,
+        withContext context: Data?,
+        invitationHandler: @escaping (Bool, MCSession?) -> Void
+    ) {
+        print("📨 \(peerID.displayName)에서 초대 받음")
+        Task { @MainActor in
+            print("✅ 초대 수락")
+            invitationHandler(true, self.session)
+        }
+    }
+}
+
+extension NetworkManager: MCNearbyServiceBrowserDelegate {
+    nonisolated func browser(
+        _ browser: MCNearbyServiceBrowser,
+        foundPeer peerID: MCPeerID,
+        withDiscoveryInfo info: [String : String]?
+    ) {
+        print("🔍 기기 발견: \(peerID.displayName)")
+        Task { @MainActor in
+            print("📨 \(peerID.displayName)에게 초대 전송")
+            browser.invitePeer(peerID, to: self.session, withContext: nil, timeout: 10)
+        }
+    }
+
+    nonisolated func browser(
+        _ browser: MCNearbyServiceBrowser,
+        lostPeer peerID: MCPeerID
+    ) {
+        print("🚫 기기 연결 끔어짐: \(peerID.displayName)")
+    }
+}
