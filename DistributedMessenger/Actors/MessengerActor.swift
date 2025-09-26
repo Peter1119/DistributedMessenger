@@ -35,7 +35,7 @@ actor MessengerActor {
     }
 
     func sendMessage(_ text: String) async {
-        print("🤖 Actor: sendMessage 호췜됨 - \(text)")
+        print("🤖 Actor: sendMessage 호출됨 - \(text)")
 
         // 실제 네트워크 전송
         await networkManager?.sendMessage(text)
@@ -57,8 +57,8 @@ class NetworkManager: NSObject, ObservableObject {
     init(onMessageReceived: @escaping (MessageModel) -> Void) {
         let peerID = MCPeerID(displayName: UIDevice.current.name)
         self.session = MCSession(peer: peerID, securityIdentity: nil, encryptionPreference: .none)
-        self.advertiser = MCNearbyServiceAdvertiser(peer: peerID, discoveryInfo: nil, serviceType: "dmessenger")
-        self.browser = MCNearbyServiceBrowser(peer: peerID, serviceType: "dmessenger")
+        self.advertiser = MCNearbyServiceAdvertiser(peer: peerID, discoveryInfo: nil, serviceType: "messenger")
+        self.browser = MCNearbyServiceBrowser(peer: peerID, serviceType: "messenger")
         self.onMessageReceived = onMessageReceived
 
         super.init()
@@ -89,7 +89,7 @@ class NetworkManager: NSObject, ObservableObject {
             return
         }
 
-        let message = MessageModel(sender: "나", text: text)
+        let message = MessageModel(sender: session.myPeerID.displayName, text: text)
         if let data = try? JSONEncoder().encode(message) {
             do {
                 try session.send(data, toPeers: session.connectedPeers, with: .reliable)

@@ -4,7 +4,7 @@
 <dict>
 	<key>NSBonjourServices</key>
 	<array>
-		<string>_dmessenger._tcp</string>
+		<string>_messenger._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>른 기기와 메시지를 주고받기 위해 로컬 네트워크 접근이 필요합니다.</string>
