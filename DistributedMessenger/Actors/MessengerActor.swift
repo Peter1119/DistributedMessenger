@@ -8,11 +8,17 @@
 import Foundation
 import MultipeerConnectivity
 import UIKit
+import Distributed
 
 // 단순한 Actor - 네트워크 관리는 별도 클래스에서
+// 로컬 Actor - AsyncStream 관리
 actor MessengerActor {
+    
     private var messageStream: AsyncStream<MessageModel>.Continuation?
     private var networkManager: NetworkManager?
+    private var distributedMessenger: RealDistributedMessengerActor?
+    private var simpleDistributedMessenger: SimpleDistributedMessengerActor?
+    private var actorSystem: MultipeerDistributedActorSystem?
 
     func startListening() -> AsyncStream<MessageModel> {
         return AsyncStream { continuation in
@@ -26,6 +32,14 @@ actor MessengerActor {
                     }
                 }
                 await self.setNetworkManager(networkManager)
+
+                // 실제 Distributed Actor 생성 (LocalTesting 사용)
+                let realDistributed = RealDistributedMessengerActor(actorSystem: LocalTestingDistributedActorSystem())
+                await self.setDistributedMessenger(realDistributed)
+
+                // 비교용 시맸 분산 Actor
+                let simpleDistributed = SimpleDistributedMessengerActor(actorSystem: LocalTestingDistributedActorSystem())
+                await self.setSimpleDistributedMessenger(simpleDistributed) 
             }
         }
     }
@@ -34,11 +48,59 @@ actor MessengerActor {
         self.networkManager = manager
     }
 
+    func setDistributedMessenger(_ messenger: RealDistributedMessengerActor) {
+        self.distributedMessenger = messenger
+    }
+
+    func setSimpleDistributedMessenger(_ messenger: SimpleDistributedMessengerActor) {
+        self.simpleDistributedMessenger = messenger
+    }
+
+    func setActorSystem(_ system: MultipeerDistributedActorSystem) {
+        self.actorSystem = system
+    }
+
     func sendMessage(_ text: String) async {
         print("🤖 Actor: sendMessage 호출됨 - \(text)")
 
-        // 실제 네트워크 전송
+        // 1. 실제 네트워크 전송 (MultipeerConnectivity)
         await networkManager?.sendMessage(text)
+
+        // 2. 실제 Distributed Actor로 전송
+        if let distributed = distributedMessenger {
+            do {
+                let response = try await distributed.sendRealDistributedMessage(text)
+                print("✅ 실제 분산 응답: \(response)")
+
+                // 실제 분산 응답 UI에 표시
+                onMessageReceived(MessageModel(sender: "진짜분산봇", text: response))
+            } catch {
+                print("❌ 실제 분산 전송 실패: \(error)")
+            }
+        }
+
+        // 3. 비교용 시맸 Distributed Actor
+        if let simpleDistributed = simpleDistributedMessenger {
+            do {
+                let response = try await simpleDistributed.sendDistributedMessage(text)
+                print("✅ 심플 분산 응답: \(response)")
+
+                // 비교용 응답
+                onMessageReceived(MessageModel(sender: "심플분산봇", text: response))
+            } catch {
+                print("❌ 심플 분산 전송 실패: \(error)")
+            }
+        }
+
+        // 4. Ping-Pong 테스트
+        if let distributed = distributedMessenger {
+            do {
+                let pong = try await distributed.ping()
+                print("✅ Ping-Pong 성공: \(pong)")
+            } catch {
+                print("❌ Ping-Pong 실패: \(error)")
+            }
+        }
     }
 
     private func onMessageReceived(_ message: MessageModel) {
