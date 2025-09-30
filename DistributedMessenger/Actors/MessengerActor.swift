@@ -18,7 +18,8 @@ actor MessengerActor {
     private var networkManager: NetworkManager?
     private var distributedMessenger: RealDistributedMessengerActor?
     private var simpleDistributedMessenger: SimpleDistributedMessengerActor?
-    private var actorSystem: MultipeerDistributedActorSystem?
+    private var wwdcMessenger: WWDCMessengerActor?
+    private var actorSystem: LocalTestingDistributedActorSystem?
 
     func startListening() -> AsyncStream<MessageModel> {
         return AsyncStream { continuation in
@@ -33,12 +34,19 @@ actor MessengerActor {
                 }
                 await self.setNetworkManager(networkManager)
 
-                // 실제 Distributed Actor 생성 (LocalTesting 사용)
-                let realDistributed = RealDistributedMessengerActor(actorSystem: LocalTestingDistributedActorSystem())
+                // Actor System 생성
+                let actorSystem = LocalTestingDistributedActorSystem()
+                await self.setActorSystem(actorSystem)
+
+                // WWDC 패턴의 Distributed Actor 생성
+                let wwdcMessenger = await WWDCMessengerActor.createAndRegister(name: "로컬플레이어", system: actorSystem)
+                await self.setWWDCMessenger(wwdcMessenger)
+
+                // 기존 Actor들도 유지 (비교용)
+                let realDistributed = RealDistributedMessengerActor(actorSystem: actorSystem)
                 await self.setDistributedMessenger(realDistributed)
 
-                // 비교용 시맸 분산 Actor
-                let simpleDistributed = SimpleDistributedMessengerActor(actorSystem: LocalTestingDistributedActorSystem())
+                let simpleDistributed = SimpleDistributedMessengerActor(actorSystem: actorSystem)
                 await self.setSimpleDistributedMessenger(simpleDistributed) 
             }
         }
@@ -56,8 +64,12 @@ actor MessengerActor {
         self.simpleDistributedMessenger = messenger
     }
 
-    func setActorSystem(_ system: MultipeerDistributedActorSystem) {
+    func setActorSystem(_ system: LocalTestingDistributedActorSystem) {
         self.actorSystem = system
+    }
+
+    func setWWDCMessenger(_ messenger: WWDCMessengerActor) {
+        self.wwdcMessenger = messenger
     }
 
     func sendMessage(_ text: String) async {
@@ -79,7 +91,29 @@ actor MessengerActor {
             }
         }
 
-        // 3. 비교용 시맸 Distributed Actor
+        // 3. WWDC 패턴 Distributed Actor 테스트
+        if let wwdcMessenger = wwdcMessenger {
+            do {
+                let response = try await wwdcMessenger.sendMessage(text, from: "사용자")
+                print("✅ WWDC 분산 응답: \(response)")
+
+                // WWDC 패턴 응답 UI에 표시
+                onMessageReceived(MessageModel(sender: "WWDC봇", text: response))
+
+                // 추가 테스트: 플레이어 정보 조회
+                let playerInfo = try await wwdcMessenger.getPlayerInfo()
+                print("📊 플레이어 정보: \(playerInfo)")
+
+                // 메시지 목록 조회
+                let messages = try await wwdcMessenger.getMessages()
+                print("📋 저장된 메시지: \(messages)")
+
+            } catch {
+                print("❌ WWDC 분산 전송 실패: \(error)")
+            }
+        }
+
+        // 4. 비교용 심플 Distributed Actor
         if let simpleDistributed = simpleDistributedMessenger {
             do {
                 let response = try await simpleDistributed.sendDistributedMessage(text)

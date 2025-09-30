@@ -67,7 +67,8 @@ struct MultipeerResultHandler {
     }
 }
 
-// MARK: - 메인 ActorSystem
+// MARK: - 메인 ActorSystem (임시 비활성화 - 너무 복잡함)
+/*
 @MainActor
 final class MultipeerDistributedActorSystem: NSObject, DistributedActorSystem {
 
@@ -218,3 +219,4 @@ extension MultipeerDistributedActorSystem: MCNearbyServiceBrowserDelegate {
         print("💨 기기 연결 해제: \(peerID.displayName)")
     }
 }
+*/
